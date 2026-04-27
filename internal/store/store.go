@@ -35,6 +35,7 @@ type State struct {
 // Prefs holds user-configurable behaviour of the daemon.
 type Prefs struct {
 	TunnelMode      string `json:"tunnel_mode"` // "tun" | "proxy"
+	TunStack        string `json:"tun_stack"`   // "system" | "gvisor" | "mixed"
 	SocksAddr       string `json:"socks_addr"`
 	HTTPAddr        string `json:"http_addr"`
 	MTU             int    `json:"mtu"`
@@ -61,6 +62,11 @@ type Prefs struct {
 func DefaultPrefs() Prefs {
 	return Prefs{
 		TunnelMode:    "tun",
+		// gvisor is the safer default: it works on every platform without
+		// the strict-route system-stack requirements that bite users
+		// running another VPN/firewall in parallel. Power users can opt
+		// into "system" for native performance.
+		TunStack:      "gvisor",
 		SocksAddr:     "127.0.0.1:1080",
 		HTTPAddr:      "127.0.0.1:1081",
 		MTU:           1420,
@@ -256,6 +262,23 @@ func (s *Store) FindServer(id string) (proto.Server, bool) {
 		}
 	}
 	return proto.Server{}, false
+}
+
+// UpdateServerTest records the outcome of a latency probe against a
+// stored server. errMsg is "" on success.
+func (s *Store) UpdateServerTest(id string, ms int, at time.Time, errMsg string) error {
+	return s.Update(func(st *State) error {
+		for i := range st.Servers {
+			if st.Servers[i].ID != id {
+				continue
+			}
+			st.Servers[i].LastTestMS = ms
+			st.Servers[i].LastTestAt = at
+			st.Servers[i].LastTestError = errMsg
+			return nil
+		}
+		return fmt.Errorf("server %q not found", id)
+	})
 }
 
 // SetLastServer remembers which server was most recently chosen.
