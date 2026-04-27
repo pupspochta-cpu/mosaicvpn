@@ -35,6 +35,7 @@ type State struct {
 // Prefs holds user-configurable behaviour of the daemon.
 type Prefs struct {
 	TunnelMode      string `json:"tunnel_mode"` // "tun" | "proxy"
+	TunStack        string `json:"tun_stack"`   // "system" | "gvisor" | "mixed"
 	SocksAddr       string `json:"socks_addr"`
 	HTTPAddr        string `json:"http_addr"`
 	MTU             int    `json:"mtu"`
@@ -61,6 +62,11 @@ type Prefs struct {
 func DefaultPrefs() Prefs {
 	return Prefs{
 		TunnelMode:    "tun",
+		// gvisor is the safer default: it works on every platform without
+		// the strict-route system-stack requirements that bite users
+		// running another VPN/firewall in parallel. Power users can opt
+		// into "system" for native performance.
+		TunStack:      "gvisor",
 		SocksAddr:     "127.0.0.1:1080",
 		HTTPAddr:      "127.0.0.1:1081",
 		MTU:           1420,
@@ -117,9 +123,20 @@ func Open(path string) (*Store, error) {
 	if err := json.Unmarshal(data, &s.state); err != nil {
 		return nil, fmt.Errorf("decode store: %w", err)
 	}
-	// Backfill defaults for new fields.
+	// Backfill defaults for new fields. The whole-Prefs reset only kicks
+	// in for very old/corrupted stores (SocksAddr is set in DefaultPrefs
+	// and was always set on writes). Per-field migrations live below.
 	if s.state.Prefs.SocksAddr == "" {
 		s.state.Prefs = DefaultPrefs()
+	}
+	// TunStack was added after the Prefs struct shipped; an existing
+	// config will deserialise it as "". Map "" to the current safe
+	// default ("gvisor") explicitly so the runtime never has to guess.
+	// This is the documented migration: gvisor is now the cross-platform
+	// default; users who want strict-route system stack must opt in via
+	// `mosaic prefs set --tun-stack system`.
+	if s.state.Prefs.TunStack == "" {
+		s.state.Prefs.TunStack = DefaultPrefs().TunStack
 	}
 	return s, nil
 }
